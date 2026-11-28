@@ -132,6 +132,23 @@ npm run dist            # build both, for Apple Silicon and Intel Macs, into dis
 
 `npm run dist:jira` or `npm run dist:gitlab` builds just one.
 
+## Test them
+
+```bash
+npm test                # run both apps from source through every check
+npm test -- jira        # just one part: first, jira or gitlab
+```
+
+The tests start the apps against fake Jira, Confluence and GitLab sites that the test serves on your Mac (it needs `openssl` for their certificate), so they use no real site or account. Filling from 1Password is tested with a stand-in for its command-line tool (`test/fake-op`), never the real one. Each run takes a few minutes and opens the app windows while it runs.
+
+To test a built app, pass its program file and the matching part (`first` and `jira` for Jira Tabs, `gitlab` for GitLab Tabs):
+
+```bash
+npm test -- jira "dist/jira/mac-arm64/Jira Tabs.app/Contents/MacOS/Jira Tabs"
+```
+
+`npm run screenshots` remakes the pictures in `docs/screenshots` with a demo site.
+
 ## Sharing them
 
 Without signing, every colleague has to approve each app the first time (see [Install](#install)). To remove that step:
@@ -170,3 +187,6 @@ Two more things to keep in mind:
 | `config.json` | Each app's site, the pages it starts with pinned, and when unused tabs close |
 | `build/gitlab.config.js` | Build settings for GitLab Tabs (Jira Tabs uses `package.json`) |
 | `build/jira/`, `build/gitlab/` | App icons |
+| `test/run.mjs` | The tests, with the fake sites they run against |
+| `test/fake-op` | Stands in for 1Password's command-line tool in the tests |
+| `test/screenshots.mjs` | Makes the README pictures with a demo site |

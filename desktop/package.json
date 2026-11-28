@@ -8,6 +8,8 @@
   "scripts": {
     "start": "electron .",
     "start:gitlab": "APP_PROFILE=gitlab electron .",
+    "test": "node test/run.mjs",
+    "screenshots": "node test/screenshots.mjs",
     "dist": "npm run dist:jira && npm run dist:gitlab",
     "dist:jira": "electron-builder --mac --publish never",
     "dist:gitlab": "electron-builder --mac --publish never --config build/gitlab.config.js"

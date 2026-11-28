@@ -1,0 +1,24 @@
+#!/usr/bin/env node
+// Stands in for 1Password's command-line tool in the app tests. Test values only.
+// Called as "fake-op-nomatch", it has no sign-in for the test site.
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (process.env.FAKE_OP_LOG) fs.appendFileSync(process.env.FAKE_OP_LOG, args.join(' ') + '\n');
+const noMatch = process.argv[1].endsWith('nomatch');
+const items = [
+  { id: 'a1', title: 'Test Atlassian', additional_information: 'tester@example.com', vault: { id: 'v1' }, urls: [{ href: 'https://test.atlassian.net/login', primary: true }] },
+  { id: 'e1', title: 'Example', vault: { id: 'v1' }, urls: [{ href: 'example.com' }] },
+];
+if (args[0] === 'item' && args[1] === 'list') {
+  console.log(JSON.stringify(noMatch ? items.slice(1) : items));
+} else if (args[0] === 'item' && args[1] === 'get' && args[2] === 'a1') {
+  if (args.includes('--otp')) console.log('123456');
+  else console.log(JSON.stringify({ id: 'a1', title: 'Test Atlassian', fields: [
+    { id: 'username', type: 'STRING', purpose: 'USERNAME', label: 'username', value: 'tester@example.com' },
+    { id: 'password', type: 'CONCEALED', purpose: 'PASSWORD', label: 'password', value: 'test-password-1' },
+    { id: 'TOTP_1', type: 'OTP', label: 'one-time password', value: 'otpauth://totp/test?secret=JBSWY3DPEHPK3PXP', totp: '123456' },
+  ] }));
+} else {
+  console.error('[ERROR] 2026/11/20 12:00:00 unknown item');
+  process.exit(1);
+}
