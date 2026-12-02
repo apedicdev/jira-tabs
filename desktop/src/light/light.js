@@ -14,6 +14,7 @@ const STALE_MS = 30_000; // refresh an issue in the background when its data is 
 const issues = new Map();
 let current = { key: null, url: null };
 let site = 'Jira'; // the site's name: Jira or GitLab
+let commentOrder = 'newest'; // or 'oldest' (a setting of the app's)
 let toastTimer = 0;
 
 const entry = (key) => {
@@ -38,6 +39,10 @@ const ICON = {
   prev: icon('<path d="M10 3L5 8l5 5"/>', 20),
   next: icon('<path d="M6 3l5 5-5 5"/>', 20),
   clip: icon('<path d="M13 7.5l-5.3 5.3a3.2 3.2 0 01-4.5-4.5L8.8 2.7a2.1 2.1 0 013 3L6.3 11.2a1 1 0 01-1.5-1.5L9.8 4.8"/>'),
+  tag: icon('<path d="M2.5 2.5h5l6 6-5 5-6-6z"/><circle cx="5.5" cy="5.5" r="1" fill="currentColor" stroke="none"/>', 14),
+  branch: icon('<circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="5" r="1.5"/><path d="M4.5 5v6M11.5 6.5c0 3-7 2-7 4.5"/>'),
+  newest: icon('<path d="M8 3v10M4 9l4 4 4-4"/>', 14),
+  oldest: icon('<path d="M8 13V3M4 7l4-4 4 4"/>', 14),
 };
 const TYPE_GLYPH = {
   story: '<path d="M5 3.5h6v9l-3-2.2-3 2.2z" fill="currentColor"/>',
@@ -52,8 +57,9 @@ const TYPE_GLYPH = {
 
 // ---------- showing an issue ----------
 
-api.onShow(({ key, url, app }) => {
+api.onShow(({ key, url, app, commentOrder: order }) => {
   if (app) site = app;
+  if (order === 'newest' || order === 'oldest') commentOrder = order;
   show(key, url);
 });
 api.onCommand((name) => {
@@ -134,6 +140,7 @@ function issueView(e) {
             ${e.transitions.map((t) => html`<option value="${t.id}">${t.to && t.to.name !== t.name ? `${t.name} → ${t.to.name}` : t.name}</option>`)}
           </select>
         </label>
+        ${(d.releases || []).map((v) => html`<span class="release${v.released ? ' is-released' : ''}" title="${releaseTitle(v)}">${ICON.tag}<span>${v.name}</span></span>`)}
         <button class="btn primary" type="button" data-action="full" title="Show this in full ${site}, in this tab (${isMac ? '⇧⌘J' : 'Ctrl+Shift+J'})">${ICON.external}<span>Open full ${site}</span></button>
         <button class="btn" type="button" data-action="copy">${ICON.link}<span>Copy link</span></button>
         <button class="btn icon-only" type="button" data-action="refresh" title="Refresh (${isMac ? '⌘R' : 'Ctrl+R'})" aria-label="Refresh">${ICON.refresh}</button>
@@ -149,7 +156,7 @@ function issueView(e) {
         ${(d.sections || []).map((sec) => html`
         <section>
           <h2>${sec.title} <span class="count">${sec.rows.length}</span></h2>
-          <ul class="rows">${sec.rows.map((r) => html`<li>${r.rel ? html`<span class="rel">${r.rel}</span>` : ''}${issueRow(r.item)}</li>`)}</ul>
+          <ul class="rows${sec.dev ? ' dev-rows' : ''}">${sec.rows.map((r) => html`<li>${r.rel ? html`<span class="rel">${r.rel}</span>` : ''}${r.branch ? branchRow(r.branch) : issueRow(r.item)}</li>`)}</ul>
         </section>`)}
         ${d.attachments.length ? html`
         <section>
@@ -158,9 +165,13 @@ function issueView(e) {
           ${d.attachments.some((a) => a.thumbnail) ? html`<div class="thumbs">${d.attachments.filter((a) => a.thumbnail).map((a) => html`<a href="${a.url}" title="${a.name}" data-preview="${a.preview || a.thumbnail}" data-name="${a.name}"><img src="${a.thumbnail}" alt="${a.name}" loading="lazy"></a>`)}</div>` : ''}
         </section>` : ''}
         <section class="comments">
-          <h2>Comments <span class="count">${d.commentTotal}</span></h2>
+          <div class="section-head">
+            <h2>Comments <span class="count">${d.commentTotal}</span></h2>
+            ${d.comments.length ? html`<button class="btn small" type="button" data-action="comment-order" title="${commentOrder === 'newest' ? 'Show the oldest comments first' : 'Show the newest comments first'}">${commentOrder === 'newest' ? html`${ICON.newest}<span>Newest first</span>` : html`${ICON.oldest}<span>Oldest first</span>`}</button>` : ''}
+          </div>
           ${d.commentTotal > d.comments.length ? html`<p class="muted small">Showing the latest ${d.comments.length}. <a href="${d.url}" data-action="full">See all in full ${site}</a></p>` : ''}
-          ${d.comments.map((c, n) => html`
+          ${commentOrder === 'newest' ? commentForm(d) : ''}
+          ${sortedComments(d.comments).map(({ c, n }) => html`
           <div class="comment">
             ${avatar(c.author, 'lg')}
             <div class="comment-body">
@@ -168,13 +179,7 @@ function issueView(e) {
               <div class="rich" data-rich="${n}"></div>
             </div>
           </div>`)}
-          <form class="comment-form" data-action="comment">
-            <textarea name="comment" rows="3" placeholder="Add a comment…" aria-label="Add a comment" required></textarea>
-            <div class="form-row">
-              <span class="muted small">${isMac ? '⌘' : 'Ctrl'}+Enter to send · ${d.commentHint || 'plain text'}</span>
-              <button class="btn primary" type="submit">Comment</button>
-            </div>
-          </form>
+          ${commentOrder === 'newest' ? '' : commentForm(d)}
         </section>
       </div>
       <aside class="issue-side">
@@ -184,6 +189,29 @@ function issueView(e) {
       </aside>
     </div>
   </article>`;
+}
+
+// The comment box: above the comments when they're newest first, below them otherwise.
+const commentForm = (d) => html`
+          <form class="comment-form" data-action="comment">
+            <textarea name="comment" rows="3" placeholder="Add a comment…" aria-label="Add a comment" required></textarea>
+            <div class="form-row">
+              <span class="muted small">${isMac ? '⌘' : 'Ctrl'}+Enter to send · ${d.commentHint || 'plain text'}</span>
+              <button class="btn primary" type="submit">Comment</button>
+            </div>
+          </form>`;
+
+// Comments in the chosen order, each with its index in the data (where its HTML is).
+function sortedComments(comments) {
+  const time = (x) => toDate(x.c.created).getTime() || 0;
+  const list = comments.map((c, n) => ({ c, n }));
+  return list.sort((a, b) => (commentOrder === 'newest' ? time(b) - time(a) || b.n - a.n : time(a) - time(b) || a.n - b.n));
+}
+
+// "Fix version: 2.4, release date 10 Dec 2026", or "…, released 10 Dec 2026".
+function releaseTitle(v) {
+  const day = v.date ? toDate(`${v.date}T00:00:00`).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '';
+  return `Fix version: ${v.name}${v.released ? `, released${day ? ` ${day}` : ''}` : day ? `, release date ${day}` : ''}`;
 }
 
 function skeletonView() {
@@ -208,6 +236,12 @@ function errorView(e) {
     <button class="btn primary" type="button" data-action="full">${ICON.external}<span>Open full ${site}</span></button>
     ${e.signedOut ? '' : html`<button class="btn" type="button" data-action="refresh">Try again</button>`}
   </div>`;
+}
+
+// A branch from Jira's Development panel: its name and repository, linking to its page.
+function branchRow(b) {
+  const inner = html`${ICON.branch}<code class="branch row-branch">${b.name}</code> <span class="row-sum muted">${b.repository}</span>`;
+  return b.url ? html`<a class="row" href="${b.url}" title="${b.repository ? `${b.repository}: ${b.name}` : b.name}">${inner}</a>` : html`<span class="row">${inner}</span>`;
 }
 
 function issueRow(i) {
@@ -302,6 +336,11 @@ view.addEventListener('click', (e) => {
       api.copy(current.url);
       toast('Link copied');
     } else if (name === 'refresh') load(current.key, { fresh: true });
+    else if (name === 'comment-order') {
+      commentOrder = commentOrder === 'newest' ? 'oldest' : 'newest';
+      api.setCommentOrder(commentOrder);
+      render();
+    }
     return;
   }
   // A plain click on an image (or an image attachment) previews it; ⌘-click still opens its link.

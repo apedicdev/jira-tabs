@@ -8,7 +8,8 @@
 // side panel's fields and the lists of related items (sections) come ready to show.
 
 const API = '/rest/api/3';
-const ISSUE_FIELDS = 'summary,status,issuetype,priority,assignee,reporter,created,updated,labels,components,parent,subtasks,issuelinks,description,comment,attachment';
+const ISSUE_FIELDS = 'summary,status,issuetype,priority,assignee,reporter,created,updated,labels,components,fixVersions,parent,subtasks,issuelinks,description,comment,attachment';
+const DEV = '/rest/dev-status/latest/issue';
 const MEDIA = 'site-media://site';
 
 function createJiraApi({ session, site }) {
@@ -111,6 +112,35 @@ function createJiraApi({ session, site }) {
     }
   }
 
+  // The branches and merge (pull) requests in the issue's Development panel, from Jira's
+  // development API: a summary says which tools (GitLab, GitHub, Bitbucket…) have any, then each
+  // of those is asked for the list. A failed lookup only leaves them out.
+  async function development(issueId) {
+    if (!/^\d+$/.test(String(issueId || ''))) return { branches: [], requests: [] };
+    const summary = (await call(`${DEV}/summary?issueId=${issueId}`).catch(() => null))?.summary || {};
+    const ask = async (kind, dataType) => {
+      const types = Object.keys(summary[kind]?.byInstanceType || {}).filter((x) => /^[\w.-]+$/.test(x));
+      const lists = await Promise.all(types.map((type) =>
+        call(`${DEV}/detail?issueId=${issueId}&applicationType=${encodeURIComponent(type)}&dataType=${dataType}`)
+          .then((d) => (d?.detail || []).map((x) => ({ type, x }))).catch(() => [])));
+      return lists.flat();
+    };
+    const [branchDetail, requestDetail] = await Promise.all([ask('branch', 'branch'), ask('pullrequest', 'pullrequest')]);
+    const web = (u) => (typeof u === 'string' && /^https:\/\//i.test(u) ? u : null);
+    const branches = branchDetail.flatMap(({ x }) => (x.branches || []).map((b) => ({
+      name: String(b.name || ''), url: web(b.url), repository: String(b.repository?.name || ''),
+    }))).filter((b) => b.name);
+    const requests = requestDetail.flatMap(({ type, x }) => (x.pullRequests || []).map((r) => {
+      const STATE = { OPEN: ['Open', 'indeterminate'], MERGED: ['Merged', 'merged'], DECLINED: [/gitlab/i.test(type) ? 'Closed' : 'Declined', 'danger'] };
+      const [name, category] = STATE[r.status] || [String(r.status || 'Unknown'), 'new'];
+      return {
+        key: String(r.id || ''), url: web(r.url), summary: String(r.name || ''), status: { name, category },
+        type: { name: /gitlab/i.test(type) ? 'Merge request' : 'Pull request' }, gitlab: /gitlab/i.test(type),
+      };
+    })).filter((r) => r.summary || r.key);
+    return { branches, requests };
+  }
+
   return {
     site,
 
@@ -133,8 +163,12 @@ function createJiraApi({ session, site }) {
         rel: l.outwardIssue ? l.type?.outward : l.type?.inward,
         issue: unknown(l.outwardIssue || l.inwardIssue),
       }));
-      await addAssignees(i.key, subtasks, links.map((l) => l.issue));
+      const [, dev] = await Promise.all([
+        addAssignees(i.key, subtasks, links.map((l) => l.issue)),
+        development(i.id).catch(() => ({ branches: [], requests: [] })),
+      ]);
       const b = brief(i);
+      const releases = (f.fixVersions || []).map((v) => ({ name: v.name, released: !!v.released, date: v.releaseDate || null })).filter((v) => v.name);
       return {
         ...b,
         id: i.key,
@@ -160,9 +194,12 @@ function createJiraApi({ session, site }) {
         })),
         commentTotal: f.comment?.total ?? comments.length,
         crumbs: [],
+        releases,
         sections: [
           { title: 'Subtasks', rows: subtasks.map((item) => ({ item })) },
           { title: 'Linked issues', rows: links.map((l) => ({ rel: l.rel, item: l.issue })) },
+          { title: 'Branches', dev: true, rows: dev.branches.map((branch) => ({ branch })) },
+          { title: dev.requests.every((r) => r.gitlab) ? 'Merge requests' : 'Pull requests', dev: true, rows: dev.requests.map((item) => ({ item })) },
         ].filter((x) => x.rows.length),
         fields: [
           { label: 'Assignee', people: [b.assignee].filter(Boolean), empty: 'Unassigned' },
@@ -170,6 +207,7 @@ function createJiraApi({ session, site }) {
           b.priority && { label: 'Priority', text: b.priority.name, icon: b.priority.icon },
           b.type && { label: 'Type', type: b.type },
           { label: 'Labels', chips: (f.labels || []).map((name) => ({ name })) },
+          { label: 'Fix versions', chips: releases.map((v) => ({ name: v.name })) },
           { label: 'Components', text: (f.components || []).map((c) => c.name).join(', ') },
           f.created && { label: 'Created', date: f.created },
           f.updated && { label: 'Updated', date: f.updated },

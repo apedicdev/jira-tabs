@@ -22,9 +22,10 @@ Jira Tabs 2 and GitLab Tabs 2 are separate apps from Jira Tabs and GitLab Tabs (
 A Jira or GitLab page loads the whole web app, which takes 300–450 MB for every open issue. In version 2, Jira issues, and GitLab issues and merge requests, open as **light tabs** instead: the app draws the item itself from the site's data, fetched with your sign-in. All light tabs share one small page, so ten open items take about as much memory as one page, and switching between them is instant.
 
 - **What a light tab shows:**
-  - A Jira issue: summary, status (which you can change), description, subtasks, linked issues, attachments and comments.
+  - A Jira issue: summary, status (which you can change), its fix versions as a release label next to the status, description, subtasks, linked issues, the branches and merge requests (or pull requests) from its Development panel, attachments and comments.
   - A GitLab issue: title, open or closed (which you can change), status, assignees, labels, milestone, due date, description, parent epic, child items, linked items, related merge requests and comments.
   - A GitLab merge request: title, branches, draft/open/merged/closed, reviewers, approvals, pipeline, whether it can be merged, changes, description and comments. You can approve it (or revoke your approval), mark it ready or draft, and close or reopen it.
+  - **Comments** show newest first, with the comment box above them. The button next to *Comments* switches to oldest first (box below), and the app remembers your choice.
   - You can add a comment (⌘Enter to send): plain text in Jira, Markdown in GitLab.
   - **Images** in the description and comments, and image attachments, open in a preview over the issue: click one to see it as large as fits, click it again for its actual size, ← → for the issue's other images, Esc to close. **Open original** opens the file itself. ⌘-click still opens it in a new tab.
 - **For everything else**, such as editing fields, the rich-text editor, a merge request's changes or merging, choose **Open full Jira** / **Open full GitLab** (or ⇧⌘J). That tab becomes the real page; ⇧⌘J turns it back into a light tab and frees the page.
@@ -94,7 +95,7 @@ Browser extensions don't run in the apps, so the 1Password extension can't fill 
 
 1Password asks you to approve (Touch ID) and the app fills in the username, password or one-time code that page asks for. With several sign-ins saved for the site, you pick one. Nothing is filled unless you ask, only into fields you can see, and only with a sign-in saved for that website. The app doesn't keep anything.
 
-**Passkeys don't work in the apps.** Passkeys from iCloud Keychain or 1Password are only available to web browsers that Apple approves. Choose to sign in with your password instead (Atlassian: *Log in with password* or *Continue* without the passkey), and let 1Password fill the password and one-time code.
+**Passkeys don't work in the apps.** Your passkeys in iCloud Keychain or 1Password are only offered to web browsers Apple approves, or to apps the website itself names (Atlassian and GitLab would have to list these apps), so that won't change. Electron can also keep passkeys of the app's own, protected by Touch ID, but only in an app signed with an Apple Developer ID (see [Sharing them](#sharing-them)); you would then add one to your account from inside the app. Until then, sign in with your password (Atlassian: *Log in with password* or *Continue* without the passkey), and let 1Password fill the password and one-time code.
 
 To use another site, choose **Jira Tabs 2 → Change Jira Site…** (or **GitLab Tabs 2 → Change GitLab Site…**).
 
@@ -117,10 +118,10 @@ To build the apps for your team with your own site already set, put your setting
 | ⇧⌘T | Reopen the last closed tab |
 | ⌘L | Address box |
 | ⇧⌘P | Pin or unpin the tab |
-| ⇧⌘H | Home (the first pinned tab) |
+| ⌘N (or ⇧⌘H) | Home: the first pinned tab (Jira's *For you*). With nothing pinned, the site's home page, in a tab of its own rather than instead of the page you're on |
 | ⌘1…⌘8, ⌘9 | Go to tab 1…8, last tab |
 | ⌃Tab, ⌃⇧Tab (or ⌥⌘→, ⌥⌘←) | Next / previous tab |
-| ⌘[ and ⌘] | Back / forward |
+| ⌘[ and ⌘], or ⌘← and ⌘→ outside text fields, or the mouse's back and forward buttons | Back / forward. In a tab opened from a link, Back goes to the tab it came from, and Forward then returns to it |
 | ⌘R | Reload |
 | ⌘F, ⌘G, ⇧⌘G | Find in page, next, previous |
 | ⇧⌘C | Copy the page's link |
@@ -159,16 +160,18 @@ npm run dist            # build both, for Apple Silicon and Intel Macs, into dis
 
 ```bash
 npm test                # run both apps from source through every check
-npm test -- jira        # just one part: first, jira or gitlab
+npm test -- light       # just one part: first, jira, light, gitlab or gitlab-light
 ```
 
 The tests start the apps against fake Jira, Confluence and GitLab sites that the test serves on your Mac (it needs `openssl` for their certificate), so they use no real site or account. Filling from 1Password is tested with a stand-in for its command-line tool (`test/fake-op`), never the real one. Each run takes a few minutes and opens the app windows while it runs.
 
-To test a built app, pass its program file and the matching part (`first` and `jira` for Jira Tabs, `gitlab` for GitLab Tabs):
+To test a built app, pass its program file and the matching part (`first`, `jira` and `light` for Jira Tabs 2, `gitlab` for GitLab Tabs 2):
 
 ```bash
-npm test -- jira "dist/jira/mac-arm64/Jira Tabs.app/Contents/MacOS/Jira Tabs"
+npm test -- light "dist/jira/mac-arm64/Jira Tabs 2.app/Contents/MacOS/Jira Tabs 2"
 ```
+
+A run that fails keeps its screenshots and the app's data in a temporary folder and prints where; `TABS_TEST_KEEP=1` keeps them after a run that passes too.
 
 `npm run screenshots` remakes the pictures in `docs/screenshots` with a demo site.
 

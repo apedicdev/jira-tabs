@@ -103,10 +103,12 @@ let sleepAfterMinutes =
 let preloadLinks = settings.preloadLinks ?? defaults.preloadLinks ?? true;
 // Open issues (and GitLab merge requests) as light tabs.
 let lightIssues = rules.canLight && (settings.lightIssues ?? defaults.lightIssues ?? true);
+// The light view lists comments newest first, or oldest first.
+let commentOrder = settings.commentOrder === 'oldest' ? 'oldest' : 'newest';
 
 const saveSettings = () => writeJson(file('settings.json'), {
   site, pinned: pinnedUrls, closeUnusedTabsAfterMinutes: closeAfterMinutes,
-  sleepUnusedTabsAfterMinutes: sleepAfterMinutes, preloadLinks, lightIssues,
+  sleepUnusedTabsAfterMinutes: sleepAfterMinutes, preloadLinks, lightIssues, commentOrder,
 });
 
 // The other app of the pair, to hand its links to when it's installed.
@@ -190,6 +192,10 @@ function createWindow() {
   win.once('ready-to-show', () => (TEST ? win.showInactive() : win.show()));
   win.on('resize', layout);
   win.on('enter-full-screen', () => sendCommand('fullscreen', true));
+  win.on('app-command', (_e, cmd) => {
+    if (cmd === 'browser-backward') history(-1);
+    else if (cmd === 'browser-forward') history(1);
+  });
   win.on('leave-full-screen', () => sendCommand('fullscreen', false));
   win.on('close', saveSession);
   win.on('closed', () => {
@@ -517,7 +523,7 @@ function showLight(tab) {
   const ready = lightReady;
   ready.then(() => {
     if (lightView === view && activeId === tab.id && tab.light) {
-      view.webContents.send('show', { key: rules.lightKeyOf(tab.url), url: tab.url, app: profile.name });
+      view.webContents.send('show', { key: rules.lightKeyOf(tab.url), url: tab.url, app: profile.name, commentOrder });
     }
   });
 }
@@ -713,6 +719,11 @@ ipcMain.on('light-hover', (event, url) => {
 });
 ipcMain.on('light-copy', (event, text) => {
   if (fromLight(event)) clipboard.writeText(String(text));
+});
+ipcMain.on('light-comment-order', (event, order) => {
+  if (!fromLight(event) || (order !== 'newest' && order !== 'oldest')) return;
+  commentOrder = order;
+  saveSettings();
 });
 
 // ---------- loading issues before they're clicked ----------
@@ -1158,20 +1169,53 @@ function go(text) {
   tab.view.webContents.focus();
 }
 
+// Home (⌘N): the first pinned tab; with nothing pinned, the tab on the site's home page, opened
+// if there isn't one. It never replaces the page you're on.
 function goHome() {
   const pinned = tabs.find((t) => t.pinned);
-  if (pinned) activateTab(pinned.id);
-  else if (site) go(rules.home);
+  if (pinned) return activateTab(pinned.id);
+  if (!site || !win) return;
+  const home = tabs.find((t) => t.url !== BLANK && pagePath(t.url) === pagePath(rules.home));
+  if (home) return activateTab(home.id);
+  openUrl(rules.home, { from: null, newTab: true });
 }
+
+// Back and forward. A tab's own pages come first. Past those, Back goes to the tab this one was
+// opened from (items open in tabs of their own instead of replacing the page, so that's where
+// you came from), and Forward from there returns to it, as long as it's still that tab's child.
+const backTab = (tab) => (tab?.openerId && tabById(tab.openerId)) || null;
+const forwardTab = (tab) => {
+  const next = tab?.forwardId && tabById(tab.forwardId);
+  return next && next.openerId === tab.id ? next : null;
+};
+const canGo = (tab, dir) => {
+  const h = tab?.view?.webContents.navigationHistory;
+  return dir < 0 ? !!h?.canGoBack() || !!backTab(tab) : !!h?.canGoForward() || !!forwardTab(tab);
+};
 
 function history(dir) {
   const tab = activeTab();
-  if (!tab?.view) return;
-  const h = tab.view.webContents.navigationHistory;
-  tab.ignoreNavUntil = Date.now() + 1500;
-  if (dir < 0 && h.canGoBack()) h.goBack();
-  if (dir > 0 && h.canGoForward()) h.goForward();
+  if (!tab) return;
+  const h = tab.view?.webContents.navigationHistory;
+  if (h && (dir < 0 ? h.canGoBack() : h.canGoForward())) {
+    tab.ignoreNavUntil = Date.now() + 1500;
+    if (dir < 0) h.goBack();
+    else h.goForward();
+    return;
+  }
+  const to = dir < 0 ? backTab(tab) : forwardTab(tab);
+  if (!to) return;
+  if (dir < 0) to.forwardId = tab.id;
+  activateTab(to.id);
 }
+
+// Back and forward from the pages: the mouse's back and forward buttons, and ⌘← / ⌘→ outside
+// text fields (see preload-page.js), from the page you're looking at only.
+ipcMain.on('nav', (event, dir) => {
+  const tab = activeTab();
+  if (!tab || event.sender !== pageWc(tab)) return;
+  history(dir < 0 ? -1 : 1);
+});
 
 function find(text, { forward = true, findNext = false } = {}) {
   const wc = pageWc(activeTab());
@@ -1241,8 +1285,8 @@ function sendState() {
     setup: showingSetup,
     activeId,
     url: tab && tab.url !== BLANK ? tab.url : '',
-    canGoBack: !!h?.canGoBack(),
-    canGoForward: !!h?.canGoForward(),
+    canGoBack: canGo(tab, -1),
+    canGoForward: canGo(tab, 1),
     loading: !!tab?.loading,
     find: findState,
     ...(TEST ? { testOpenedExternally, testNotices } : {}),
@@ -1348,8 +1392,8 @@ function showContextMenu(tab, p, wc = tab.view.webContents) {
     items.push({ role: 'copy' });
   } else if (!p.linkURL) {
     items.push(
-      { label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => history(-1) },
-      { label: 'Forward', enabled: wc.navigationHistory.canGoForward(), click: () => history(1) },
+      { label: 'Back', enabled: canGo(tab, -1), click: () => history(-1) },
+      { label: 'Forward', enabled: canGo(tab, 1), click: () => history(1) },
       { label: 'Reload', click: () => wc.reload() },
       { type: 'separator' },
       { label: 'Copy Page Link', click: () => clipboard.writeText(tab.url) },
@@ -1465,9 +1509,11 @@ function buildMenu() {
       submenu: [
         { label: 'Back', accelerator: 'CmdOrCtrl+[', click: () => history(-1) },
         { label: 'Forward', accelerator: 'CmdOrCtrl+]', click: () => history(1) },
-        hidden(IS_MAC ? 'Cmd+Left' : 'Alt+Left', () => history(-1)),
-        hidden(IS_MAC ? 'Cmd+Right' : 'Alt+Right', () => history(1)),
-        { label: `${profile.name} Home`, accelerator: 'CmdOrCtrl+Shift+H', click: goHome },
+        // ⌘← and ⌘→ are taken in the pages themselves (preload-*.js), outside text fields, where
+        // they move to the start or end of the line instead; a menu shortcut would take them first.
+        ...(IS_MAC ? [] : [hidden('Alt+Left', () => history(-1)), hidden('Alt+Right', () => history(1))]),
+        { label: `${profile.name} Home`, accelerator: 'CmdOrCtrl+N', click: () => (win ? goHome() : createWindow()) },
+        hidden('CmdOrCtrl+Shift+H', goHome),
       ],
     },
     {

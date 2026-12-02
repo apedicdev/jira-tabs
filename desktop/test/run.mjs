@@ -52,20 +52,25 @@ const fakeIssue = (key) => {
   const brief = (k) => ({ key: k, fields: { summary: `Summary of ${k}`, status: fakeStatus('To Do', 'new'), issuetype: { name: 'Task', iconUrl: `${JIRA}/images/task.png` } } });
   return {
     key,
+    id: String(10000 + Number(key.split('-')[1])),
     fields: {
       summary: `Summary of ${key}`, status: fakeStatus('To Do', 'new'),
+      fixVersions: key === 'ABC-1' ? [{ name: '2.4.1', released: false, releaseDate: '2026-12-10' }] : [],
       issuetype: { name: 'Task', iconUrl: `${JIRA}/images/task.png` }, priority: { name: 'Medium', iconUrl: `${JIRA}/images/medium.png` },
       assignee: { displayName: 'Ada Lovelace', avatarUrls: {} }, reporter: { displayName: 'Grace Hopper', avatarUrls: {} },
       created: '2026-11-01T10:00:00.000+0000', updated: '2026-11-19T10:00:00.000+0000', labels: ['light'], components: [{ name: 'App' }],
       subtasks: key === 'ABC-1' ? [brief('ABC-11'), brief('ABC-12')] : [], parent: null,
       issuelinks: [{ type: { outward: 'blocks', inward: 'is blocked by' }, outwardIssue: brief('ABC-4') }],
       attachment: [{ filename: 'pic.png', size: 70, content: `${JIRA}/rest/api/3/attachment/content/1`, thumbnail: `${JIRA}/secure/thumbnail/1/pic.png`, mimeType: 'image/png' }],
-      comment: { total: 1, comments: [{ id: '1', author: { displayName: 'Ada Lovelace', avatarUrls: {} }, created: '2026-11-18T10:00:00.000+0000', body: null }] },
+      comment: { total: 2, comments: [
+        { id: '1', author: { displayName: 'Ada Lovelace', avatarUrls: {} }, created: '2026-11-18T10:00:00.000+0000', body: null },
+        { id: '2', author: { displayName: 'Grace Hopper', avatarUrls: {} }, created: '2026-11-19T09:00:00.000+0000', body: null },
+      ] },
     },
     renderedFields: {
       description: `<p>See <a href="/browse/ABC-3">ABC-3</a>, the <a href="/jira/software/projects/ABC/boards/1">board</a> and <a href="https://example.com/docs">docs</a>.</p>
 <p><img id="inline" src="/secure/attachment/1/pic.png" alt="pic" width="120" height="80"></p><script>window.pwned = 1</script><img id="evil" src="x" onerror="window.pwned = 2">`,
-      comment: { comments: [{ id: '1', body: '<p>First comment</p>' }] },
+      comment: { comments: [{ id: '1', body: '<p>First comment</p>' }, { id: '2', body: '<p>Second comment</p>' }] },
     },
   };
 };
@@ -91,6 +96,20 @@ function fakeJiraApi(req, res, u) {
       const jql = u.searchParams.get('jql') || '';
       const keys = /^parent = ABC-1$/.test(jql) ? ['ABC-11', 'ABC-12'] : (/^key in \((.*)\)$/.exec(jql)?.[1].split(',') || []);
       return json(200, { issues: keys.map((k) => ({ key: k, fields: { assignee: who[k] ?? null } })) });
+    }
+    // Jira's development panel (here: one GitLab branch and merge request, for ABC-1 only).
+    if (u.pathname === '/rest/dev-status/latest/issue/summary') {
+      const mine = u.searchParams.get('issueId') === '10001';
+      const by = mine ? { GitLab: { count: 1, name: 'GitLab' } } : {};
+      return json(200, { summary: { branch: { overall: { count: mine ? 1 : 0 }, byInstanceType: by }, pullrequest: { overall: { count: mine ? 1 : 0 }, byInstanceType: by } } });
+    }
+    if (u.pathname === '/rest/dev-status/latest/issue/detail') {
+      const q = u.searchParams;
+      const instance = { type: 'GitLab', name: 'GitLab' };
+      if (q.get('issueId') !== '10001' || q.get('applicationType') !== 'GitLab') return json(200, { detail: [] });
+      if (q.get('dataType') === 'branch') return json(200, { detail: [{ branches: [{ name: 'feature/ABC-1-light', url: `${GITLAB}/grp/proj/-/tree/feature/ABC-1-light`, repository: { name: 'proj', url: `${GITLAB}/grp/proj` } }], pullRequests: [], _instance: instance }] });
+      if (q.get('dataType') === 'pullrequest') return json(200, { detail: [{ branches: [], pullRequests: [{ id: '!6', name: 'MR 6 title', url: `${GITLAB}/grp/proj/-/merge_requests/6`, status: 'OPEN', source: { branch: 'feature/ABC-1-light' }, destination: { branch: 'main' } }], _instance: instance }] });
+      return json(200, { detail: [] });
     }
     const m = /^\/rest\/api\/3\/issue\/([A-Z]+-\d+)(?:\/(transitions|comment))?$/.exec(u.pathname);
     if (!m) return json(404, { errorMessages: ['Not found'] });
@@ -664,6 +683,26 @@ async function jiraLightSuite() {
       await inLight('[...document.querySelectorAll(".rows .row")].map((e) => e.textContent.replace(/\\s+/g, " ").trim())'));
     const searches = apiCalls.filter((c) => c.path === '/rest/api/3/search/jql');
     check('the assignees come from one search for subtasks and one for linked issues, signed in', searches.length === 2 && searches.every((c) => c.signedIn), searches);
+    check('the fix version shows as a release label by the status',
+      /^2\.4\.1 Fix version: 2\.4\.1, release date .*2026$/.test(await inLight('[...document.querySelectorAll(".toolbar .release")].map((e) => e.textContent.trim() + " " + e.title).join("|")')),
+      await inLight('[...document.querySelectorAll(".toolbar .release")].map((e) => e.textContent.trim() + " " + e.title)'));
+    check('… and in the side panel', (await sideFields())['Fix versions'] === '2.4.1', await sideFields());
+    const DEV_ROWS = '[...document.querySelectorAll(".dev-rows li")].map((li) => [...li.querySelectorAll(".row-branch, .row-key, .row-sum, .lozenge")].map((e) => e.textContent.trim()).join(" ")).join("|")';
+    check('the branches and merge requests from Jira’s development panel are listed',
+      (await inLight('[...document.querySelectorAll(".issue-main h2")].map((h) => h.textContent.replace(/\\s+/g, " ").trim()).join("|")')) === 'Description|Subtasks 2|Linked issues 1|Branches 1|Merge requests 1|Attachments 1|Comments 2' &&
+      (await inLight(DEV_ROWS)) === 'feature/ABC-1-light proj|!6 MR 6 title Open',
+      [await inLight('[...document.querySelectorAll(".issue-main h2")].map((h) => h.textContent.replace(/\\s+/g, " ").trim()).join("|")'), await inLight(DEV_ROWS)]);
+    const devCalls = apiCalls.filter((c) => c.path.startsWith('/rest/dev-status/'));
+    check('… asked with your Jira sign-in', devCalls.length === 3 && devCalls.every((c) => c.signedIn), devCalls);
+    check('a branch link goes to its page', (await inLight('document.querySelector(".dev-rows a").href')) === `${GITLAB}/grp/proj/-/tree/feature/ABC-1-light`);
+    const COMMENTS = '[...document.querySelectorAll(".comment .rich")].map((e) => e.textContent.trim()).join("|")';
+    const formFirst = '(() => { const c = document.querySelector(".comments"); return c.querySelector(".comment-form").compareDocumentPosition(c.querySelector(".comment")) === Node.DOCUMENT_POSITION_FOLLOWING; })()';
+    check('comments show newest first, with the comment box above them', (await inLight(COMMENTS)) === 'Second comment|First comment' && (await inLight(formFirst)), await inLight(COMMENTS));
+    await inLight('document.querySelector("[data-action=comment-order]").click()', 300);
+    check('… or oldest first, with the box below them, at a click', (await inLight(COMMENTS)) === 'First comment|Second comment' && !(await inLight(formFirst)) && /Oldest first/.test(await inLight('document.querySelector("[data-action=comment-order]").textContent')), await inLight(COMMENTS));
+    await sleep(600);
+    check('… and that choice is saved', JSON.parse(readFileSync(path.join(userData, 'settings.json'), 'utf8')).commentOrder === 'oldest');
+    await inLight('document.querySelector("[data-action=comment-order]").click()', 300);
     const lightShot = await send('Page.captureScreenshot', { format: 'png' }, await attach((await lightTarget()).targetId));
     writeFileSync(path.join(work, 'light-view.png'), Buffer.from(lightShot.data, 'base64'));
 
@@ -705,6 +744,43 @@ async function jiraLightSuite() {
     s = await click('/jira/for-you', '#to7', 0, 800);
     tab = s.tabs.find((t) => t.id === s.activeId);
     check('clicking an issue link in a Jira page opens a light tab, already named', tab.light && tab.title === '[ABC-7] Summary of ABC-7' && active(s) === '/browse/ABC-7', tab);
+    check('… and Back is available in it, to the tab it came from', s.canGoBack && !s.canGoForward, s);
+    s = await action('back', null, 800);
+    check('Back in a tab opened from a link goes to the tab it came from, and keeps it', active(s) === '/jira/for-you' && !!tabAt(s, '/browse/ABC-7') && s.canGoForward, order(s));
+    s = await action('forward', null, 800);
+    check('Forward then goes to it again', active(s) === '/browse/ABC-7' && s.canGoBack, order(s));
+    const mouseButton = async (target, button) => {
+      const ses = await attach(target.targetId);
+      await send('Emulation.setFocusEmulationEnabled', { enabled: true }, ses);
+      for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: 200, y: 200, button, clickCount: 1 }, ses);
+      await sleep(800);
+      return state();
+    };
+    s = await mouseButton(await lightTarget(), 'back');
+    check('the mouse’s back button goes back, from a light tab', active(s) === '/jira/for-you', order(s));
+    s = await mouseButton(await pageFor('/jira/for-you'), 'forward');
+    check('… and its forward button goes forward, from a Jira page', active(s) === '/browse/ABC-7', order(s));
+    if (process.platform === 'darwin') {
+      // In a text field macOS turns ⌘← into an editing command; synthetic key events have to name it.
+      const cmdArrow = async (target, k, commands = []) => {
+        const ses = await attach(target.targetId);
+        await send('Emulation.setFocusEmulationEnabled', { enabled: true }, ses);
+        const code = k === 'ArrowLeft' ? 37 : 39;
+        await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: k, code: k, windowsVirtualKeyCode: code, modifiers: 4, commands }, ses);
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code: k, windowsVirtualKeyCode: code, modifiers: 4 }, ses);
+        await sleep(800);
+        return state();
+      };
+      await inLight('document.activeElement?.blur()');
+      s = await cmdArrow(await lightTarget(), 'ArrowLeft');
+      check('⌘← goes back', active(s) === '/jira/for-you', order(s));
+      s = await cmdArrow(await pageFor('/jira/for-you'), 'ArrowRight');
+      check('⌘→ goes forward', active(s) === '/browse/ABC-7', order(s));
+      await inLight('(() => { const a = document.querySelector("textarea[name=comment]"); a.focus(); a.value = "abc"; a.setSelectionRange(3, 3); })()');
+      s = await cmdArrow(await lightTarget(), 'ArrowLeft', ['moveToBeginningOfLine']);
+      check('… but not while typing: there ⌘← moves to the start of the line', active(s) === '/browse/ABC-7' && (await inLight('document.querySelector("textarea[name=comment]").selectionStart')) === 0, order(s));
+      await inLight('(() => { const a = document.querySelector("textarea[name=comment]"); a.value = ""; a.dispatchEvent(new Event("input", { bubbles: true })); a.blur(); })()');
+    }
 
     // Full Jira and back.
     await inLight('document.querySelector("[data-action=full]").click()', 1500);
@@ -873,6 +949,25 @@ async function gitlabSuite() {
     const pipelineLoads = gCount('/grp/proj/-/pipelines/99');
     await hover(gOn, '#pipeline');
     check('other pages (a pipeline) are not loaded ahead', gCount('/grp/proj/-/pipelines/99') === pipelineLoads, hits.slice(-4));
+
+    // ⌘N (Home): the pinned tab when there is one; with nothing pinned, the home page in a tab of its own.
+    s = await state();
+    const pinnedTab = s.tabs.find((x) => x.pinned);
+    if (pinnedTab) {
+      s = await action('home', null, 800);
+      check('Home goes to the pinned tab', s.activeId === pinnedTab.id, order(s));
+      await action('pin', { id: pinnedTab.id, on: false }, 500);
+    }
+    s = await state();
+    const homeTabs = s.tabs.filter((t) => rel(t.url) === '/').length;
+    await action('activate', tabAt(s, gOn).id, 300);
+    s = await action('home', null, 1500);
+    check('Home with nothing pinned shows the home page without replacing the page you were on',
+      active(s) === '/' && !!tabAt(s, gOn) && s.tabs.filter((t) => rel(t.url) === '/').length === Math.max(1, homeTabs), order(s));
+    const tabCount = s.tabs.length;
+    await action('activate', tabAt(s, gOn).id, 300);
+    s = await action('home', null, 1000);
+    check('… and again switches to that tab instead of opening another', active(s) === '/' && s.tabs.length === tabCount, order(s));
   } finally {
     await stop();
     rmSync(userData, { recursive: true, force: true });
@@ -938,7 +1033,7 @@ async function gitlabLightSuite() {
       (await inLight(ROWS)) === 'Task #8 Task 8 title Closed Unassigned|blocks Issue #2 Issue 2 title Open Grace Hopper|Merge request !6 MR 6 title Draft Alan Turing',
       await inLight(ROWS));
     check('only comments are shown (not GitLab’s activity notes); internal ones are marked',
-      (await inLight('[...document.querySelectorAll(".comment")].map((c) => c.textContent.replace(/\\s+/g, " ").trim()).join("|")')).match(/First comment|Internal|Only for members/g)?.join() === 'First comment,Internal,Only for members' &&
+      (await inLight('[...document.querySelectorAll(".comment")].map((c) => c.textContent.replace(/\\s+/g, " ").trim()).join("|")')).match(/First comment|Internal|Only for members/g)?.join() === 'Internal,Only for members,First comment' &&
       !/assigned to/.test(await inLight('document.querySelector(".comments").textContent')),
       await inLight('[...document.querySelectorAll(".comment")].map((c) => c.textContent.replace(/\\s+/g, " ").trim())'));
     check('the comment box says Markdown', /Markdown/.test(await inLight('document.querySelector(".comment-form").textContent')));
@@ -1080,7 +1175,8 @@ try {
   appProc?.kill();
   server.close();
   await sleep(500);
-  if (failures) log(`Screenshots and app output kept in ${work}`);
+  // TABS_TEST_KEEP=1 keeps them after a run that passed too.
+  if (failures || process.env.TABS_TEST_KEEP) log(`Screenshots and app output kept in ${work}`);
   else rmSync(work, { recursive: true, force: true });
   process.exit(failures ? 1 : 0);
 }
