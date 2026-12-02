@@ -7,6 +7,14 @@ Two apps built from the same code:
 
 Each app shows the real site and uses your normal login, so it needs no API token and no Chrome settings.
 
+Why use them, with memory measurements: see [Why use the desktop apps](../README.md#why-use-the-desktop-apps).
+
+![Jira Tabs showing an issue, with For you pinned, one tab per issue or Confluence page, and three tabs asleep](../docs/screenshots/jira-tabs.png)
+
+![GitLab Tabs showing a merge request, with tabs for an issue, another merge request and an epic, two of them asleep](../docs/screenshots/gitlab-tabs.png)
+
+*Both apps in version 1, with full pages only, shown with a demo site. Each issue, page, merge request or epic has one tab; dimmed tabs are asleep until you open them.*
+
 ## Version 2: light tabs
 
 Jira Tabs 2 and GitLab Tabs 2 are separate apps from Jira Tabs and GitLab Tabs (version 1), with their own icons (purple and magenta, with a "2"), sign-in, tabs and settings, so both versions can be installed side by side. Sign in once in each the first time you open it. Links between the two apps go from version 2 to version 2: a GitLab link clicked in Jira Tabs 2 opens in GitLab Tabs 2, and the other way round.
@@ -147,6 +155,23 @@ npm run dist            # build both, for Apple Silicon and Intel Macs, into dis
 
 `npm run dist:jira` or `npm run dist:gitlab` builds just one.
 
+## Test them
+
+```bash
+npm test                # run both apps from source through every check
+npm test -- jira        # just one part: first, jira or gitlab
+```
+
+The tests start the apps against fake Jira, Confluence and GitLab sites that the test serves on your Mac (it needs `openssl` for their certificate), so they use no real site or account. Filling from 1Password is tested with a stand-in for its command-line tool (`test/fake-op`), never the real one. Each run takes a few minutes and opens the app windows while it runs.
+
+To test a built app, pass its program file and the matching part (`first` and `jira` for Jira Tabs, `gitlab` for GitLab Tabs):
+
+```bash
+npm test -- jira "dist/jira/mac-arm64/Jira Tabs.app/Contents/MacOS/Jira Tabs"
+```
+
+`npm run screenshots` remakes the pictures in `docs/screenshots` with a demo site.
+
 ## Sharing them
 
 Without signing, every colleague has to approve each app the first time (see [Install](#install)). To remove that step:
@@ -190,3 +215,6 @@ Two more things to keep in mind:
 | `config.json` | Each app's site, the pages it starts with pinned, and when unused tabs close |
 | `build/gitlab.config.js` | Build settings for GitLab Tabs 2 (Jira Tabs 2 uses `package.json`) |
 | `build/jira-2/`, `build/gitlab-2/` | App icons (`build/jira/` and `build/gitlab/` hold version 1’s) |
+| `test/run.mjs` | The tests, with the fake sites they run against |
+| `test/fake-op` | Stands in for 1Password's command-line tool in the tests |
+| `test/screenshots.mjs` | Makes the README pictures with a demo site |
