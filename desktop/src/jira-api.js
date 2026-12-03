@@ -10,6 +10,7 @@
 const API = '/rest/api/3';
 const ISSUE_FIELDS = 'summary,status,issuetype,priority,assignee,reporter,created,updated,labels,components,fixVersions,parent,subtasks,issuelinks,description,comment,attachment';
 const DEV = '/rest/dev-status/latest/issue';
+const RELEASE_FIELD = /^(target )?releases?( versions?)?$/i;
 const MEDIA = 'site-media://site';
 
 function createJiraApi({ session, site }) {
@@ -141,13 +142,27 @@ function createJiraApi({ session, site }) {
     return { branches, requests };
   }
 
+  // Some teams set an issue's release in a field of their own ("Release Version", "Target
+  // release"…) instead of Fix versions. Which custom fields those are comes from Jira's field
+  // list, asked once; a failed lookup is asked again next time and meanwhile leaves them out.
+  let releaseFieldList = null;
+  function releaseFields() {
+    releaseFieldList ||= call(`${API}/field`)
+      .then((list) => (Array.isArray(list) ? list : [])
+        .filter((x) => x?.custom && /^customfield_\d+$/.test(x.id) && RELEASE_FIELD.test(String(x.name || '').trim()))
+        .map((x) => ({ id: x.id, name: String(x.name).trim() })))
+      .catch(() => { releaseFieldList = null; return []; });
+    return releaseFieldList;
+  }
+
   return {
     site,
 
     async issue(key) {
       let i;
+      const extra = await releaseFields();
       try {
-        i = await call(`${API}/issue/${encodeURIComponent(key)}?fields=${ISSUE_FIELDS}&expand=renderedFields`);
+        i = await call(`${API}/issue/${encodeURIComponent(key)}?fields=${[ISSUE_FIELDS, ...extra.map((x) => x.id)].join(',')}&expand=renderedFields`);
       } catch (err) {
         if (await signedOut(err)) throw Object.assign(new Error('You’re signed out of Jira.'), { status: 401, signedOut: true });
         throw err;
@@ -168,7 +183,16 @@ function createJiraApi({ session, site }) {
         development(i.id).catch(() => ({ branches: [], requests: [] })),
       ]);
       const b = brief(i);
-      const releases = (f.fixVersions || []).map((v) => ({ name: v.name, released: !!v.released, date: v.releaseDate || null })).filter((v) => v.name);
+      // Fix versions, then the team's own release fields (only those this issue has).
+      const version = (field) => (v) => (typeof v === 'string'
+        ? { name: v.trim(), released: false, date: null, field }
+        : { name: String(v?.name || v?.value || '').trim(), released: !!v?.released, date: v?.releaseDate || null, field });
+      const fixVersions = (f.fixVersions || []).map(version('Fix version')).filter((v) => v.name);
+      const ownFields = extra.filter((x) => x.id in f).map((x) => ({
+        ...x, values: [f[x.id]].flat().filter((v) => v != null).map(version(x.name)).filter((v) => v.name),
+      }));
+      const releases = [...fixVersions, ...ownFields.flatMap((x) => x.values)]
+        .filter((v, n, all) => all.findIndex((w) => w.name === v.name) === n);
       return {
         ...b,
         id: i.key,
@@ -207,7 +231,8 @@ function createJiraApi({ session, site }) {
           b.priority && { label: 'Priority', text: b.priority.name, icon: b.priority.icon },
           b.type && { label: 'Type', type: b.type },
           { label: 'Labels', chips: (f.labels || []).map((name) => ({ name })) },
-          { label: 'Fix versions', chips: releases.map((v) => ({ name: v.name })) },
+          { label: 'Fix versions', chips: fixVersions.map((v) => ({ name: v.name })) },
+          ...ownFields.map((x) => ({ label: x.name, chips: x.values.map((v) => ({ name: v.name })) })),
           { label: 'Components', text: (f.components || []).map((c) => c.name).join(', ') },
           f.created && { label: 'Created', date: f.created },
           f.updated && { label: 'Updated', date: f.updated },

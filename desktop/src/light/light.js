@@ -208,10 +208,11 @@ function sortedComments(comments) {
   return list.sort((a, b) => (commentOrder === 'newest' ? time(b) - time(a) || b.n - a.n : time(a) - time(b) || a.n - b.n));
 }
 
-// "Fix version: 2.4, release date 10 Dec 2026", or "…, released 10 Dec 2026".
+// "Fix version: 2.4, release date 10 Dec 2026", or "…, released 10 Dec 2026"; for a team's own
+// release field, its name ("Release Version: RT97").
 function releaseTitle(v) {
   const day = v.date ? toDate(`${v.date}T00:00:00`).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '';
-  return `Fix version: ${v.name}${v.released ? `, released${day ? ` ${day}` : ''}` : day ? `, release date ${day}` : ''}`;
+  return `${v.field || 'Fix version'}: ${v.name}${v.released ? `, released${day ? ` ${day}` : ''}` : day ? `, release date ${day}` : ''}`;
 }
 
 function skeletonView() {

@@ -22,7 +22,7 @@ Jira Tabs 2 and GitLab Tabs 2 are separate apps from Jira Tabs and GitLab Tabs (
 A Jira or GitLab page loads the whole web app, which takes 300–450 MB for every open issue. In version 2, Jira issues, and GitLab issues and merge requests, open as **light tabs** instead: the app draws the item itself from the site's data, fetched with your sign-in. All light tabs share one small page, so ten open items take about as much memory as one page, and switching between them is instant.
 
 - **What a light tab shows:**
-  - A Jira issue: summary, status (which you can change), its fix versions as a release label next to the status, description, subtasks, linked issues, the branches and merge requests (or pull requests) from its Development panel, attachments and comments.
+  - A Jira issue: summary, status (which you can change), its release as a label next to the status (its fix versions, and a field of your own named like *Release Version* or *Target release*), description, subtasks, linked issues, the branches and merge requests (or pull requests) from its Development panel, attachments and comments.
   - A GitLab issue: title, open or closed (which you can change), status, assignees, labels, milestone, due date, description, parent epic, child items, linked items, related merge requests and comments.
   - A GitLab merge request: title, branches, draft/open/merged/closed, reviewers, approvals, pipeline, whether it can be merged, changes, description and comments. You can approve it (or revoke your approval), mark it ready or draft, and close or reopen it.
   - **Comments** show newest first, with the comment box above them. The button next to *Comments* switches to oldest first (box below), and the app remembers your choice.

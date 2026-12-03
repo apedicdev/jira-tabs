@@ -80,7 +80,7 @@ function fakeJiraApi(req, res, u) {
   let body = '';
   req.on('data', (c) => (body += c));
   req.on('end', () => {
-    apiCalls.push({ at: Date.now(), method: req.method, path: u.pathname, signedIn, xsrf: req.headers['x-atlassian-token'], origin: req.headers.origin, body });
+    apiCalls.push({ at: Date.now(), method: req.method, path: u.pathname, query: u.search, signedIn, xsrf: req.headers['x-atlassian-token'], origin: req.headers.origin, body });
     // Like Jira Cloud: a change made with the sign-in cookie must come from the site itself.
     if (req.method !== 'GET' && signedIn && req.headers.origin !== `https://${req.headers.host}`) {
       res.writeHead(403, { 'Content-Type': 'text/plain' });
@@ -90,6 +90,12 @@ function fakeJiraApi(req, res, u) {
     if (!signedIn) return json(401, { errorMessages: ['You are not logged in.'] });
     if (u.pathname.startsWith('/secure/') || u.pathname.startsWith('/rest/api/3/attachment/content/')) { res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(PNG); }
     if (u.pathname === '/rest/api/3/myself') return json(200, { displayName: 'Tester' });
+    // The site's fields: a team's own release field, and one that only sounds like it.
+    if (u.pathname === '/rest/api/3/field') return json(200, [
+      { id: 'fixVersions', name: 'Fix versions', custom: false },
+      { id: 'customfield_11328', name: 'Release Version', custom: true },
+      { id: 'customfield_11400', name: 'Release notes', custom: true },
+    ]);
     if (u.pathname === '/rest/api/3/search/jql') {
       // Assignees of subtasks (parent = KEY) and linked issues (key in (...)).
       const who = { 'ABC-11': { displayName: 'Alan Turing', avatarUrls: {} }, 'ABC-12': null, 'ABC-4': { displayName: 'Grace Hopper', avatarUrls: {} } };
@@ -116,7 +122,12 @@ function fakeJiraApi(req, res, u) {
     const [, key, sub] = m;
     if (key === 'ABC-401') return json(401, { errorMessages: ['You are not logged in.'] });
     if (key === 'ABC-404') return json(404, { errorMessages: ['Issue does not exist or you do not have permission to see it.'] });
-    if (!sub) return json(200, fakeIssue(key));
+    if (!sub) {
+      const issue = fakeIssue(key);
+      // Like Jira: a custom field comes back only when asked for.
+      if ((u.searchParams.get('fields') || '').split(',').includes('customfield_11328')) issue.fields.customfield_11328 = key === 'ABC-1' ? 'AWS-RT97' : null;
+      return json(200, issue);
+    }
     if (sub === 'transitions' && req.method === 'GET') return json(200, { transitions: [{ id: '21', name: 'Start', to: fakeStatus('In Progress', 'indeterminate') }] });
     if (sub === 'transitions' && req.method === 'POST') return json(204);
     if (sub === 'comment' && req.method === 'POST') return json(201, { id: '2' });
@@ -683,10 +694,14 @@ async function jiraLightSuite() {
       await inLight('[...document.querySelectorAll(".rows .row")].map((e) => e.textContent.replace(/\\s+/g, " ").trim())'));
     const searches = apiCalls.filter((c) => c.path === '/rest/api/3/search/jql');
     check('the assignees come from one search for subtasks and one for linked issues, signed in', searches.length === 2 && searches.every((c) => c.signedIn), searches);
-    check('the fix version shows as a release label by the status',
-      /^2\.4\.1 Fix version: 2\.4\.1, release date .*2026$/.test(await inLight('[...document.querySelectorAll(".toolbar .release")].map((e) => e.textContent.trim() + " " + e.title).join("|")')),
-      await inLight('[...document.querySelectorAll(".toolbar .release")].map((e) => e.textContent.trim() + " " + e.title)'));
-    check('… and in the side panel', (await sideFields())['Fix versions'] === '2.4.1', await sideFields());
+    const RELEASES = '[...document.querySelectorAll(".toolbar .release")].map((e) => e.textContent.trim() + " " + e.title).join("|")';
+    check('the fix version and the team’s own Release Version field show as release labels by the status',
+      /^2\.4\.1 Fix version: 2\.4\.1, release date .*2026\|AWS-RT97 Release Version: AWS-RT97$/.test(await inLight(RELEASES)), await inLight(RELEASES));
+    const sf = await sideFields();
+    check('… and in the side panel, each under its own name', sf['Fix versions'] === '2.4.1' && sf['Release Version'] === 'AWS-RT97' && !('Release notes' in sf), sf);
+    const fieldCalls = apiCalls.filter((c) => c.path === '/rest/api/3/field');
+    check('… found from Jira’s field list, asked once with your sign-in; only the release field is asked for',
+      fieldCalls.length === 1 && fieldCalls[0].signedIn && /customfield_11328/.test(issueCall?.query || '') && !/customfield_11400/.test(issueCall?.query || ''), [fieldCalls, issueCall?.query]);
     const DEV_ROWS = '[...document.querySelectorAll(".dev-rows li")].map((li) => [...li.querySelectorAll(".row-branch, .row-key, .row-sum, .lozenge")].map((e) => e.textContent.trim()).join(" ")).join("|")';
     check('the branches and merge requests from Jira’s development panel are listed',
       (await inLight('[...document.querySelectorAll(".issue-main h2")].map((h) => h.textContent.replace(/\\s+/g, " ").trim()).join("|")')) === 'Description|Subtasks 2|Linked issues 1|Branches 1|Merge requests 1|Attachments 1|Comments 2' &&
