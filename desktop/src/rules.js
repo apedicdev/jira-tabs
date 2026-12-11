@@ -24,7 +24,9 @@ const looksLikeAddress = (t) => /^[\w-]+(\.[\w-]+)+(:\d+)?(\/\S*)?$/.test(t);
 
 // ---------- Jira ----------
 
-const JIRA_ISSUE = /^\/browse\/([a-z][a-z0-9_]*-\d+)\/?$/i;
+// An issue's page: /browse/ABC-1, or /jira/browse/ABC-1 in Jira's newer addresses (its own links,
+// boards and notifications use those now).
+const JIRA_ISSUE = /^\/(?:jira\/)?browse\/([a-z][a-z0-9_]*-\d+)\/?$/i;
 const JIRA_KEY = /^\s*([a-z][a-z0-9_]*-\d+)\s*$/i;
 // Confluence (same site, under /wiki): a page and its editor, a blog post, a whiteboard or a
 // database, identified by its content id.
@@ -63,6 +65,8 @@ const jira = {
   light: (u) => JIRA_ISSUE.exec(u.pathname)?.[1].toUpperCase() ?? null,
   lightKey: /^[A-Z][A-Z0-9_]*-\d+$/,
   lightLabel: 'Open Issues in Light View',
+  // A page showing an issue in its side panel (a board's ?selectedIssue=ABC-1): the issue.
+  selectedItem: (u) => JIRA_KEY.exec(u.searchParams.get('selectedIssue') || '')?.[1].toUpperCase() ?? null,
   reference(text, site) {
     const m = JIRA_KEY.exec(text);
     return m ? `${site}/browse/${m[1].toUpperCase()}` : null;
@@ -181,6 +185,14 @@ function createRules(profileId, siteInput) {
       return onSite(u) && profile.light ? profile.light(u) : null;
     },
     isLightKey: (key) => !!profile.lightKey?.test(String(key || '')),
+    // What a link opened in a new tab should open: for a page that shows an issue in a side panel
+    // (a board card), the issue's own page, so it can be a light tab; otherwise the link itself.
+    // Only for new tabs: a board tab that opens its side panel stays the board.
+    newTabUrl(url) {
+      const u = parse(url);
+      const key = onSite(u) && !profile.item(u) ? profile.selectedItem?.(u) : null;
+      return key ? `${u.origin}/browse/${key}` : url;
+    },
     // Whether this app loads items ahead at all, and whether this address is one of them.
     canPreload: !!profile.preload,
     isPreloadable(url) {
@@ -208,7 +220,7 @@ function createRules(profileId, siteInput) {
       const url = u.searchParams.get('url');
       if (url) return rules.isInApp(url) ? parse(url).href : null;
       // The "host" part of jira-tabs-2://ABC-1 is lower-cased by URL parsing; references don't care.
-      const rest = decodeURIComponent(`${u.hostname}${u.pathname}${u.hash}`).replace(/^\/+|\/+$/g, '').replace(/^browse\//i, '');
+      const rest = decodeURIComponent(`${u.hostname}${u.pathname}${u.hash}`).replace(/^\/+|\/+$/g, '').replace(/^(?:jira\/)?browse\//i, '');
       return profile.reference(rest, site, null);
     },
   };

@@ -161,6 +161,48 @@ const pinnedCount = () => tabs.filter((t) => t.pinned).length;
 // What a tab shows: its own page, or the light view for a light tab.
 const pageWc = (t) => (t?.light ? (lightView && !lightView.webContents.isDestroyed() ? lightView.webContents : null) : t?.view?.webContents) || null;
 
+// Electron throws away cookies that have no expiry when the app quits, which signs you out of
+// GitLab on every launch. Give them an expiry as they arrive, so they are kept like Chrome does.
+const SESSION_COOKIE_DAYS = 30;
+const SAME_SITE = { unspecified: 'unspecified', no_restriction: 'no_restriction', lax: 'lax', strict: 'strict' };
+
+// Writing the cookie store to disk at most every 5 seconds: Jira sets cookies on almost every
+// response, so flushing after each change would write constantly.
+let flushTimer = null;
+function flushSoon() {
+  if (flushTimer) return;
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    session.fromPartition(PARTITION).cookies.flushStore();
+  }, 5000);
+}
+
+function keepSessionCookies(ses) {
+  ses.cookies.on('changed', (_e, c, _cause, removed) => {
+    // A cookie we set has an expiry, so it never comes back here: no loop.
+    if (removed || c.expirationDate) return;
+    const host = c.domain.replace(/^\./, '');
+    const hostOnly = !c.domain.startsWith('.');
+    const hostPrefix = c.name.startsWith('__Host-');
+    const cookiePath = hostPrefix ? '/' : c.path || '/';
+    const details = {
+      url: `https://${host}${cookiePath}`,
+      name: c.name,
+      value: c.value,
+      path: cookiePath,
+      secure: c.secure || hostPrefix || c.name.startsWith('__Secure-'),
+      httpOnly: c.httpOnly,
+      sameSite: SAME_SITE[c.sameSite] || 'unspecified',
+      expirationDate: Date.now() / 1000 + SESSION_COOKIE_DAYS * 86400,
+    };
+    // Host-only and __Host- cookies must not carry a domain; domain cookies keep theirs.
+    if (!hostOnly && !hostPrefix) details.domain = c.domain;
+    ses.cookies.set(details)
+      .then(flushSoon)
+      .catch((err) => TEST && console.log('session cookie not kept:', c.name, err.message));
+  });
+}
+
 function createWindow() {
   const saved = readJson(file('session.json'), {});
   const bounds = saved.bounds || {};
@@ -195,6 +237,12 @@ function createWindow() {
   win.on('app-command', (_e, cmd) => {
     if (cmd === 'browser-backward') history(-1);
     else if (cmd === 'browser-forward') history(1);
+  });
+  // macOS swipe gestures: Logitech's Logi Options+ sends the mouse's back and forward buttons
+  // this way. Left is back, right is forward, as in VS Code.
+  win.on('swipe', (_e, direction) => {
+    if (direction === 'left') history(-1);
+    else if (direction === 'right') history(1);
   });
   win.on('leave-full-screen', () => sendCommand('fullscreen', false));
   win.on('close', saveSession);
@@ -426,7 +474,7 @@ function onWindowOpen(tab, { url, disposition, features }) {
       },
     };
   }
-  if (rules.isInApp(url)) openUrl(url, { from: tab, background: disposition === 'background-tab', newTab: true });
+  if (rules.isInApp(url)) openUrl(rules.newTabUrl(url), { from: tab, background: disposition === 'background-tab', newTab: true });
   else openExternal(url);
   return { action: 'deny' };
 }
@@ -1337,6 +1385,7 @@ ipcMain.on('ui', (event, name, arg) => {
     case 'test-sleep-after': return TEST && setSleepAfter(Number(arg));
     case 'test-preload': return TEST && setPreloadLinks(!!arg);
     case 'test-fill': return TEST && fillSignIn(tab?.view?.webContents, arg?.op);
+    case 'test-swipe': return TEST && win.emit('swipe', { preventDefault() {} }, String(arg));
     case 'test-light': return TEST && setLightIssues(!!arg);
     case 'test-toggle-light': return TEST && tab && (tab.light ? makeFull(tab) : makeLight(tab));
     default:
@@ -1368,7 +1417,7 @@ function showContextMenu(tab, p, wc = tab.view.webContents) {
   const items = [];
   if (p.linkURL && /^https?:/i.test(p.linkURL)) {
     if (rules.isInApp(p.linkURL)) {
-      items.push({ label: 'Open Link in New Tab', click: () => openUrl(p.linkURL, { from: tab, newTab: true, background: true }) });
+      items.push({ label: 'Open Link in New Tab', click: () => openUrl(rules.newTabUrl(p.linkURL), { from: tab, newTab: true, background: true }) });
     }
     items.push({ label: 'Open Link in Browser', click: () => openExternal(p.linkURL, { handOff: false }) });
     items.push({ label: 'Copy Link Address', click: () => clipboard.writeText(p.linkURL) });
@@ -1608,6 +1657,7 @@ if (!app.requestSingleInstanceLock()) {
     const allowed = new Set(['clipboard-sanitized-write', 'notifications', 'fullscreen']);
     ses.setPermissionRequestHandler((_wc, permission, callback) => callback(allowed.has(permission)));
     ses.setPermissionCheckHandler((_wc, permission) => allowed.has(permission));
+    keepSessionCookies(ses);
     serveLightView();
     buildMenu();
     createWindow();
@@ -1618,6 +1668,9 @@ if (!app.requestSingleInstanceLock()) {
       if (!win) createWindow();
     });
   });
+
+  // Make sure the cookie store is written before we go.
+  app.on('before-quit', () => session.fromPartition(PARTITION).cookies.flushStore());
 
   app.on('window-all-closed', () => {
     if (!IS_MAC) app.quit();

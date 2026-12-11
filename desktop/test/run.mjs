@@ -45,6 +45,9 @@ const page = (title, links, pathname) => `<!doctype html><title>${title}</title>
 
 // ---------- fake Jira API (for the light view) ----------
 
+// While false the fake sites stop setting their sign-in cookies, so only a cookie the app kept
+// from before a restart can sign you in.
+let signInCookies = true;
 const apiCalls = []; // { method, path, signedIn, xsrf, body }
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const fakeStatus = (name, key) => ({ name, statusCategory: { key } });
@@ -250,8 +253,8 @@ const server = https.createServer(cert, (req, res) => {
   hitTimes.push(Date.now());
   // Jira pages sign you in (a session cookie); its API answers only with that cookie.
   const send = (html) => {
-    res.writeHead(200, { 'Content-Type': 'text/html', ...(host === 'test.atlassian.net' ? { 'Set-Cookie': 'tenant.session.token=fake-session; Path=/; Secure; HttpOnly; SameSite=Lax' } : {}),
-      ...(host === 'gitlab.test' ? { 'Set-Cookie': '_gitlab_session=fake-gl; Path=/; Secure; HttpOnly; SameSite=Lax' } : {}) });
+    res.writeHead(200, { 'Content-Type': 'text/html', ...(!signInCookies ? {} : host === 'test.atlassian.net' ? { 'Set-Cookie': 'tenant.session.token=fake-session; Path=/; Secure; HttpOnly; SameSite=Lax' } : {}),
+      ...(signInCookies && host === 'gitlab.test' ? { 'Set-Cookie': '_gitlab_session=fake-gl; Path=/; Secure; HttpOnly; SameSite=Lax' } : {}) });
     res.end(host === 'gitlab.test' ? html.replace('<title>', `<meta name="csrf-token" content="${CSRF}">\n<title>`) : html);
   };
   if (host === 'test.atlassian.net' && (u.pathname.startsWith('/rest/') || u.pathname.startsWith('/secure/') || u.pathname.startsWith('/images/'))) {
@@ -272,7 +275,7 @@ const server = https.createServer(cert, (req, res) => {
     }
     if (u.pathname === '/browse/OLD-1') { res.writeHead(302, { Location: '/browse/ABC-1' }); return res.end(); }
     if (u.pathname === '/') { res.writeHead(302, { Location: '/jira/for-you' }); return res.end(); }
-    const key = /^\/browse\/([A-Z]+-\d+)$/i.exec(u.pathname)?.[1]?.toUpperCase();
+    const key = /^(?:\/jira)?\/browse\/([A-Z]+-\d+)$/i.exec(u.pathname)?.[1]?.toUpperCase();
     const pageId = /^\/wiki\/spaces\/ENG\/pages\/(\d+)/.exec(u.pathname)?.[1];
     return send(page(key ? `[${key}] Summary of ${key} - Jira` : pageId ? `Page ${pageId} - Engineering - Confluence` : u.pathname === '/jira/for-you' ? 'For you - Jira' : `Jira ${u.pathname}`, [
       ['to2', `${JIRA}/browse/ABC-2`, 'ABC-2'], ['to4', '/browse/ABC-4', 'ABC-4'], ['blank', '/browse/ABC-1', 'ABC-1 (new tab)', '_blank'],
@@ -282,6 +285,8 @@ const server = https.createServer(cert, (req, res) => {
       ['conf111', '/wiki/spaces/ENG/pages/111/Page+One', 'Confluence page 111'], ['confold', '/wiki/pages/viewpage.action?pageId=111', 'page 111 (old link)'],
       ['confedit', '/wiki/spaces/ENG/pages/edit-v2/111', 'edit page 111'], ['conf222', '/wiki/spaces/ENG/pages/222', 'Confluence page 222'],
       ['space', '/wiki/spaces/ENG/overview', 'ENG space'],
+      ['jb8', '/jira/browse/ABC-8', 'ABC-8 (new address)'], ['cboard', '/jira/software/c/projects/ABC/boards/1', 'board (new address)'],
+      ['sel9', '/jira/software/c/projects/ABC/boards/1?selectedIssue=ABC-9', 'board card ABC-9'],
       ['to7', '/browse/ABC-7', 'ABC-7'], ['to8', '/browse/ABC-8', 'ABC-8'], ['to9', '/browse/ABC-9', 'ABC-9'],
       ['conf333', '/wiki/spaces/ENG/pages/333', 'Confluence page 333'],
     ], u.pathname));
@@ -775,6 +780,13 @@ async function jiraLightSuite() {
     check('the mouse’s back button goes back, from a light tab', active(s) === '/jira/for-you', order(s));
     s = await mouseButton(await pageFor('/jira/for-you'), 'forward');
     check('… and its forward button goes forward, from a Jira page', active(s) === '/browse/ABC-7', order(s));
+    // Swipe gestures: Logitech's Logi Options+ sends the back and forward buttons this way.
+    s = await action('test-swipe', 'up', 800);
+    check('a swipe up or down does nothing', active(s) === '/browse/ABC-7', order(s));
+    s = await action('test-swipe', 'left', 800);
+    check('a left swipe goes back', active(s) === '/jira/for-you', order(s));
+    s = await action('test-swipe', 'right', 800);
+    check('… and a right swipe goes forward', active(s) === '/browse/ABC-7', order(s));
     if (process.platform === 'darwin') {
       // In a text field macOS turns ⌘← into an editing command; synthetic key events have to name it.
       const cmdArrow = async (target, k, commands = []) => {
@@ -856,13 +868,51 @@ async function jiraLightSuite() {
     await action('go', 'abc-404', 1500);
     check('a missing issue: Jira’s message is shown', /does not exist/.test(await inLight('document.body.textContent')));
 
+    // Jira's newer /jira/browse/ABC-8 addresses, and board cards (?selectedIssue=) in a new tab.
+    const lightFor = (st, key) => st.tabs.filter((t) => t.light && new RegExp(`/browse/${key}$`).test(t.url));
+    s = await state();
+    const home = s.tabs[0].id;
+    const openedFrom = (await state()).activeId;
+    await action('activate', home, 1500);
+    s = await click('/jira/for-you', '#jb8', 0, 1200);
+    check('a plain click on a /jira/browse/ABC-8 link opens it in its own light tab', lightFor(s, 'ABC-8').length === 1 && s.activeId === lightFor(s, 'ABC-8')[0].id, order(s));
+    const count8 = s.tabs.length;
+    await action('activate', home, 500);
+    s = await click('/jira/for-you', '#to8', 0, 1200);
+    check('… the same tab as the /browse/ABC-8 link, with no duplicate', lightFor(s, 'ABC-8').length === 1 && s.tabs.length === count8 && s.activeId === lightFor(s, 'ABC-8')[0].id, order(s));
+    await action('close', lightFor(s, 'ABC-8')[0].id, 500);
+    await action('activate', home, 500);
+    const countBefore = (await state()).tabs.length;
+    s = await click('/jira/for-you', '#jb8', 4, 1200);
+    check('⌘-clicking a /jira/browse/ABC-8 link opens a light tab for ABC-8', lightFor(s, 'ABC-8').length === 1 && s.tabs.length === countBefore + 1, order(s));
+    await action('close', lightFor(s, 'ABC-8')[0].id, 500);
+    await action('activate', home, 500);
+    s = await click('/jira/for-you', '#cboard', 0, 1500);
+    const boardPath = '/jira/software/c/projects/ABC/boards/1';
+    const boardTab = tabAt(s, boardPath);
+    const countOnBoard = s.tabs.length;
+    s = await click(boardPath, '#sel9', 4, 1200);
+    check('⌘-clicking a board card link opens a light tab for the issue', !!boardTab && lightFor(s, 'ABC-9').length === 1 && s.tabs.length === countOnBoard + 1, order(s));
+    await action('close', lightFor(s, 'ABC-9')[0].id, 500);
+    await action('activate', boardTab.id, 500);
+    s = await click(boardPath, '#sel9', 0, 1200);
+    check('a plain click on a board card link keeps the board tab on the board, with no new tab',
+      s.tabs.length === countOnBoard && active(s).startsWith(`${boardPath}?selectedIssue=ABC-9`) && s.activeId === boardTab.id && lightFor(s, 'ABC-9').length === 0, order(s));
+    await action('close', boardTab.id, 500);
+    s = await action('activate', openedFrom, 800);
     // Restart.
     const before = order(await state());
     const lightBefore = (await state()).tabs.filter((t) => t.light).map((t) => rel(t.url));
     await sleep(1500);
     await stop();
+    signInCookies = false;
+    const cookieCallsBefore = apiCalls.length;
     launch();
     await connect();
+    await sleep(1500);
+    signInCookies = true;
+    const signedAfter = apiCalls.slice(cookieCallsBefore).filter((c) => c.path.startsWith('/rest/api'));
+    check('after a restart you are still signed in to Jira (the sign-in cookie has no expiry)', signedAfter.length > 0 && signedAfter.every((c) => c.signedIn), signedAfter.map((c) => [c.path, c.signedIn]));
     s = await state();
     check('after a restart, issue tabs come back as light tabs', order(s).join() === before.join() &&
       s.tabs.filter((t) => t.light).map((t) => rel(t.url)).join() === lightBefore.join(), { before, after: order(s) });
@@ -1135,8 +1185,14 @@ async function gitlabLightSuite() {
     const lightBefore = (await state()).tabs.filter((t) => t.light).map((t) => rel(t.url));
     await sleep(1500);
     await stop();
+    signInCookies = false;
+    const cookieCallsBefore = glCalls.length;
     launch();
     await connect();
+    await sleep(1500);
+    signInCookies = true;
+    const signedAfter = glCalls.slice(cookieCallsBefore).filter((c) => c.path.startsWith('/api/'));
+    check('after a restart you are still signed in to GitLab (_gitlab_session has no expiry)', signedAfter.length > 0 && signedAfter.every((c) => c.signedIn), signedAfter.map((c) => [c.path, c.signedIn]));
     s = await state();
     check('after a restart, light tabs come back as light tabs', order(s).join() === before.join() && s.tabs.filter((t) => t.light).map((t) => rel(t.url)).join() === lightBefore.join(), { before, after: order(s) });
   } finally {

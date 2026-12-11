@@ -30,7 +30,7 @@ A Jira or GitLab page loads the whole web app, which takes 300–450 MB for ever
   - **Images** in the description and comments, and image attachments, open in a preview over the issue: click one to see it as large as fits, click it again for its actual size, ← → for the issue's other images, Esc to close. **Open original** opens the file itself. ⌘-click still opens it in a new tab.
 - **For everything else**, such as editing fields, the rich-text editor, a merge request's changes or merging, choose **Open full Jira** / **Open full GitLab** (or ⇧⌘J). That tab becomes the real page; ⇧⌘J turns it back into a light tab and frees the page.
 - **Links in a light tab** follow the usual rules: issues and merge requests open in light tabs (or switch to theirs), other pages of the site open in new full tabs, other websites in your browser.
-- **Other pages** (For you, boards, filters, Confluence; GitLab's lists, pipelines, epics, and a merge request's Changes, Commits and Pipelines tabs) are still full pages. Issue and merge request links clicked in them open light tabs.
+- **Other pages** (For you, boards, filters, Confluence; GitLab's lists, pipelines, epics, and a merge request's Changes, Commits and Pipelines tabs) are still full pages. Issue and merge request links clicked in them open light tabs. A board card opened in a new tab (⌘-click, or *Open Link in New Tab*) opens its issue as a light tab; clicking a card in the board itself still opens its side panel.
 - **The light tab you're on has its full page ready.** A second after it opens, the app loads its full page out of sight and keeps it while you stay on the tab, so **Open full …** shows it at once. When you switch away, that page is dropped after a minute. (Turning a full page back into a light tab with ⇧⌘J doesn't load it again straight away, since that's usually to free the memory.)
 - Pointing at a link to an issue or merge request fetches its data and loads its full page out of sight, so its light tab is ready when you click. Pointing at **Open full …** loads it too.
 - Both are turned off with **Load Issues When Pointing at Links** (see below).
@@ -121,7 +121,7 @@ To build the apps for your team with your own site already set, put your setting
 | ⌘N (or ⇧⌘H) | Home: the first pinned tab (Jira's *For you*). With nothing pinned, the site's home page, in a tab of its own rather than instead of the page you're on |
 | ⌘1…⌘8, ⌘9 | Go to tab 1…8, last tab |
 | ⌃Tab, ⌃⇧Tab (or ⌥⌘→, ⌥⌘←) | Next / previous tab |
-| ⌘[ and ⌘], or ⌘← and ⌘→ outside text fields, or the mouse's back and forward buttons | Back / forward. In a tab opened from a link, Back goes to the tab it came from, and Forward then returns to it |
+| ⌘[ and ⌘], or ⌘← and ⌘→ outside text fields, or the mouse's back and forward buttons, or a swipe left / right (macOS swipe gestures) | Back / forward. In a tab opened from a link, Back goes to the tab it came from, and Forward then returns to it |
 | ⌘R | Reload |
 | ⌘F, ⌘G, ⇧⌘G | Find in page, next, previous |
 | ⇧⌘C | Copy the page's link |
@@ -129,6 +129,8 @@ To build the apps for your team with your own site already set, put your setting
 | ⇧⌘F | Fill the sign-in from 1Password |
 | ⇧⌘J | Switch an issue or merge request between the light view and the full page |
 | ⌘+, ⌘−, ⌘0 | Zoom in, out, reset |
+
+Logitech mice set up with Logi Options+ send their back and forward buttons as macOS swipe gestures, not as mouse buttons 3 and 4; the app handles both.
 
 Ctrl/Cmd-click or middle-click a link to open it in a background tab. Right-click a link for *Open Link in New Tab*, *Open Link in Browser* and *Copy Link Address*. Right-click a tab to pin it, copy its link, or close it, the other tabs, or the tabs to its right. Drag tabs to reorder them. Middle-click a tab to close it.
 
